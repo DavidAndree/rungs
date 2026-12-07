@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/app.css?v=9" />
+  <link rel="stylesheet" href="css/app.css?v=11" />
   <script>try { const t = localStorage.getItem('rungs:theme'); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
 </head>
 <body>
@@ -26,8 +26,8 @@
       <span class="pulse"></span><span id="engine-text">Starting Relate…</span>
     </div>
     <nav class="top-actions">
-      <button class="btn ghost" id="btn-hood" aria-expanded="false" aria-controls="hood">
-        <span class="mono">{ }</span> Under the hood <span class="count" id="hood-count">0</span>
+      <button class="btn ghost" id="btn-hood" aria-expanded="false" aria-controls="hood" aria-label="Under the hood: the Cypher queries behind each answer">
+        <span class="mono" aria-hidden="true">{ }</span> <span class="label">Under the hood</span> <span class="count" id="hood-count">0</span>
       </button>
       <button class="icon-btn" id="btn-theme" aria-label="Toggle light or dark theme">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z" fill="currentColor"/></svg>
@@ -60,13 +60,14 @@
         </div>
       </div>
 
+      <div class="loader card" id="loader" role="status">
+        <div class="loader-head"><b id="load-label">Starting Relate (WebAssembly)</b><span id="load-pct" aria-hidden="true">0%</span></div>
+        <div class="bar" aria-hidden="true"><i id="load-bar"></i></div>
+        <p class="fine" id="load-sub">Building the graph in this tab: no server, no sign-up.</p>
+      </div>
+
       <div class="hero-art" aria-hidden="true">
         <svg viewBox="0 0 420 420" id="hero-svg"></svg>
-        <div class="loader card" id="loader">
-          <div class="loader-head"><b id="load-label">Starting Relate (WebAssembly)</b><span id="load-pct">0%</span></div>
-          <div class="bar"><i id="load-bar"></i></div>
-          <p class="fine" id="load-sub">Building the graph in this tab: no server, no sign-up.</p>
-        </div>
       </div>
     </section>
 
@@ -89,6 +90,32 @@
         <div id="have-groups"></div>
       </div>
 
+      <article class="card moves-card">
+        <div class="card-head">
+          <h3>Next rungs <span class="sub" id="moves-sub"></span></h3>
+          <div class="tabs" role="tablist" id="move-tabs">
+            <button role="tab" aria-selected="true" data-f="all">All moves</button>
+            <button role="tab" aria-selected="false" data-f="up">Step up</button>
+            <button role="tab" aria-selected="false" data-f="same">Same level</button>
+          </div>
+        </div>
+        <div class="moves" id="moves"></div>
+        <div class="moves-more" id="moves-more"></div>
+      </article>
+      <article class="card goal-card" id="goal-card">
+        <div class="card-head">
+          <div>
+            <h3>Dream-job ladder</h3>
+            <p class="sub">Pick any job. Relate finds the shortest chains of realistic moves to get there.</p>
+          </div>
+          <div class="search small" id="goal-box">
+            <input id="goal" type="search" autocomplete="off" placeholder="Where do you want to end up? e.g. nurse, electrician, analyst" aria-label="Goal job" aria-controls="goal-list" />
+            <ul class="results" id="goal-list" role="listbox" hidden></ul>
+          </div>
+        </div>
+        <div id="ladder" class="ladder-wrap"><p class="empty">Type a goal above, or press “Set as goal” on any move.</p></div>
+      </article>
+
       <div class="grid">
         <article class="card net-card">
           <div class="card-head">
@@ -108,31 +135,6 @@
         </aside>
       </div>
 
-      <article class="card goal-card" id="goal-card">
-        <div class="card-head">
-          <div>
-            <h3>Dream-job ladder</h3>
-            <p class="sub">Pick any job. Relate finds the shortest chains of realistic moves to get there.</p>
-          </div>
-          <div class="search small" id="goal-box">
-            <input id="goal" type="search" autocomplete="off" placeholder="Where do you want to end up? e.g. nurse, electrician, analyst" aria-label="Goal job" aria-controls="goal-list" />
-            <ul class="results" id="goal-list" role="listbox" hidden></ul>
-          </div>
-        </div>
-        <div id="ladder" class="ladder-wrap"><p class="empty">Set a goal above, or press “Set as goal” on any move below.</p></div>
-      </article>
-
-      <article class="card moves-card">
-        <div class="card-head">
-          <h3>Next rungs <span class="sub" id="moves-sub"></span></h3>
-          <div class="tabs" role="tablist" id="move-tabs">
-            <button role="tab" aria-selected="true" data-f="all">All moves</button>
-            <button role="tab" aria-selected="false" data-f="up">Step up</button>
-            <button role="tab" aria-selected="false" data-f="same">Same level</button>
-          </div>
-        </div>
-        <div class="moves" id="moves"></div>
-      </article>
     </section>
 
     <section class="how" id="how">
@@ -160,6 +162,6 @@
   </footer>
 
   <div class="tip" id="tip" role="tooltip" hidden></div>
-  <script type="module" src="js/app.js?v=9"></script>
+  <script type="module" src="js/app.js?v=11"></script>
 </body>
 </html>

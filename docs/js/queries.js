@@ -4,13 +4,21 @@
 export const Q = {
   search: {
     needs: 'search',
-    about: 'Find an occupation by its official title or any of ~54,000 alternate job titles.',
+    about: 'Find an occupation by its official title or any of ~54,000 alternate job titles. Everyday words people actually type ("warehouse", "nurse") are pinned to the job they usually mean; then exact titles, then titles that start with the words, then any match, preferring jobs with more matching titles.',
     cypher: `MATCH (o:Occupation)
-WITH o, toLower(o.title) AS t, [x IN o.titles WHERE toLower(x) CONTAINS $q] AS hits
-WHERE t CONTAINS $q OR size(hits) > 0
-RETURN o.code AS code, o.title AS title, o.jobZone AS zone, hits[0] AS matched,
-       CASE WHEN t STARTS WITH $q THEN 0 WHEN t CONTAINS $q THEN 1 ELSE 2 END AS rank
-ORDER BY rank, size(o.title)
+WITH o, toLower(o.title) AS t, [x IN o.titles WHERE toLower(x) CONTAINS $q] AS hits,
+     [p IN $pin WHERE p.code = o.code][0] AS pin
+WHERE pin IS NOT NULL OR t CONTAINS $q OR size(hits) > 0
+WITH o, t, hits, pin,
+     CASE WHEN pin IS NOT NULL THEN 0
+          WHEN t = $q OR t = $q + 's' THEN 1
+          WHEN any(x IN hits WHERE toLower(x) = $q) THEN 2
+          WHEN t STARTS WITH $q THEN 3
+          WHEN t CONTAINS ' ' + $q OR any(x IN hits WHERE toLower(x) STARTS WITH $q) THEN 4
+          ELSE 5 END AS rank
+RETURN o.code AS code, o.title AS title, o.jobZone AS zone, CASE WHEN pin IS NULL AND t CONTAINS $q THEN null
+            ELSE coalesce(pin.word, [x IN hits WHERE toLower(x) = $q][0], hits[0]) END AS matched, rank
+ORDER BY rank, coalesce(pin.i, 0), size(hits) DESC, size(o.title)
 LIMIT 8`,
   },
 
@@ -129,9 +137,38 @@ RETURN o.title AS title, o.description AS description, o.jobZone AS zone, o.titl
 };
 
 export const ZONES = {
-  1: { short: 'Little prep', long: 'Little or no preparation needed' },
-  2: { short: 'Some prep', long: 'Some preparation: high school, short training' },
-  3: { short: 'Medium prep', long: 'Medium preparation: vocational training or associate degree' },
-  4: { short: 'Considerable prep', long: 'Considerable preparation: usually a bachelor\'s degree' },
-  5: { short: 'Extensive prep', long: 'Extensive preparation: graduate degree' },
+  1: { short: 'Little prep', long: 'Little or no preparation needed', edu: 'little or no preparation' },
+  2: { short: 'Some prep', long: 'Some preparation: high school, short training', edu: 'a high school diploma and short training' },
+  3: { short: 'Medium prep', long: 'Medium preparation: vocational training or associate degree', edu: 'vocational training, related experience or an associate degree' },
+  4: { short: 'Considerable prep', long: 'Considerable preparation: usually a bachelor\'s degree', edu: 'a bachelor\'s degree' },
+  5: { short: 'Extensive prep', long: 'Extensive preparation: graduate degree', edu: 'a graduate degree' },
 };
+
+// Everyday words people type, pinned to the occupation they almost always mean. O*NET keeps
+// ~40 alternate titles per job in the graph, which can miss the most common one
+// (Laborers has no "warehouse" title), and has no popularity signal to rank by.
+// Order matters: earlier words win when one query matches several.
+const COMMON = [
+  ['warehouse worker', '53-7062.00'], ['warehouse associate', '53-7062.00'], ['mover', '53-7062.00'],
+  ['stocker', '53-7065.00'], ['forklift operator', '53-7051.00'],
+  ['nurse', '29-1141.00'], ['registered nurse', '29-1141.00'], ['rn', '29-1141.00'],
+  ['nurse aide', '31-1131.00'], ['nursing assistant', '31-1131.00'], ['cna', '31-1131.00'],
+  ['lpn', '29-2061.00'], ['practical nurse', '29-2061.00'],
+  ['line cook', '35-2014.00'], ['cook', '35-2014.00'],
+  ['server', '35-3031.00'], ['waiter', '35-3031.00'], ['waitress', '35-3031.00'],
+  ['cashier', '41-2011.00'], ['retail', '41-2031.00'], ['sales associate', '41-2031.00'],
+  ['customer service', '43-4051.00'], ['call center', '43-4051.00'], ['receptionist', '43-4171.00'],
+  ['truck driver', '53-3032.00'], ['driver', '53-3032.00'], ['delivery driver', '53-3033.00'],
+  ['security guard', '33-9032.00'], ['security officer', '33-9032.00'],
+  ['janitor', '37-2011.00'], ['housekeeper', '37-2012.00'], ['caregiver', '31-1122.00'], ['childcare', '39-9011.00'],
+  ['electrician', '47-2111.00'], ['plumber', '47-2152.00'], ['mechanic', '49-3023.00'], ['teacher', '25-2021.00'],
+];
+
+/** Pins for a lowercased query: everyday words that start with what the person typed. */
+export function pinsFor(q) {
+  if (q.length < 2) return [];
+  const seen = new Set();
+  return COMMON.map(([word, code]) => ({ word, code }))
+    .filter((p) => (p.word === q || (q.length >= 3 && p.word.startsWith(q))) && !seen.has(p.code) && seen.add(p.code))
+    .slice(0, 3).map((p, i) => ({ ...p, i }));
+}
