@@ -1,6 +1,6 @@
-import { boot, query, on, log, status } from './db.js?v=9';
-import { ZONES } from './queries.js?v=9';
-import { createNetwork } from './viz.js?v=9';
+import { boot, query, on, log, status } from './db.js?v=11';
+import { ZONES, pinsFor } from './queries.js?v=11';
+import { createNetwork } from './viz.js?v=11';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -11,7 +11,8 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
 };
 
-const state = { code: null, goal: null, have: new Set(store.get('rungs:have', [])), filter: 'all', moves: [], selected: null };
+const SHOW = 6; // move cards shown before "Show all"
+const state = { code: null, goal: null, have: new Set(store.get('rungs:have', [])), filter: 'all', moves: [], selected: null, showAll: false };
 let net = null;
 
 /* ---------------- engine status ---------------- */
@@ -21,16 +22,17 @@ on((m) => {
     $('#load-pct').textContent = `${m.pct}%`;
     $('#load-bar').style.width = `${m.pct}%`;
     if (m.rels) $('#load-sub').textContent = `${m.rels.toLocaleString()} relationships built in this tab so far. No server, no sign-up.`;
-    $('#engine-text').textContent = `Relate · loading ${m.pct}%`;
+    $('#engine-text').innerHTML = `<span class="engine-brand">Relate · </span>loading ${m.pct}%`;
   } else if (m.type === 'stage' && m.stage === 'search') {
     $('#search').placeholder = 'Your current or last job: e.g. cashier, barista, line cook';
   } else if (m.type === 'loaded') {
     $('#engine').classList.add('ok');
-    $('#engine-text').textContent = `Relate · ${(m.rels / 1000).toFixed(1)}k relationships in-browser`;
+    $('#engine-text').innerHTML = `<span class="engine-brand">Relate · </span>${(m.rels / 1000).toFixed(1)}k relationships in-browser`;
     $('#load-label').textContent = 'Graph ready';
     $('#load-pct').textContent = `${(m.ms / 1000).toFixed(1)}s`;
     $('#load-sub').textContent = `${m.nodes.toLocaleString()} nodes and ${m.rels.toLocaleString()} relationships, built by Relate (WebAssembly) in ${(m.ms / 1000).toFixed(1)}s.`;
     setTimeout(() => $('#loader').classList.add('done'), 2200);
+    setTimeout(() => { $('#loader').hidden = true; }, 2800);
   } else if (m.type === 'fatal') {
     $('#engine-text').textContent = 'Relate failed to start';
     $('#load-label').textContent = 'Could not start the graph engine';
@@ -49,7 +51,7 @@ function attachSearch(input, list, onChoose) {
   const paint = () => {
     list.innerHTML = items.length
       ? items.map((r, i) => `<li role="option" id="${list.id}-${i}" aria-selected="${i === active}" data-i="${i}">
-          <div><b>${esc(r.title)}</b>${r.matched && r.matched.toLowerCase() !== r.title.toLowerCase() ? `<small>matches “${esc(r.matched)}”</small>` : ''}</div>
+          <div><b>${esc(r.title)}</b>${r.matched && !r.title.toLowerCase().includes(r.matched.toLowerCase()) ? `<small>matches “${esc(r.matched)}”</small>` : ''}</div>
           <span class="z">${ZONES[r.zone]?.short ?? ''}</span></li>`).join('')
       : '<li class="none">No match yet. Try a simpler word like “nurse” or “driver”.</li>';
     list.hidden = false; box.setAttribute('aria-expanded', 'true');
@@ -61,9 +63,11 @@ function attachSearch(input, list, onChoose) {
     if (q.length < 2) { close(); return; }
     timer = setTimeout(async () => {
       const my = ++seq;
-      const rows = await query('search', { q });
+      const rows = await query('search', { q, pin: pinsFor(q) });
       if (my !== seq) return;
-      items = rows; active = rows.length ? 0 : -1; paint();
+      // Preselect only a confident match (pinned everyday word or exact title), so Enter never
+      // silently opens a loose substring match.
+      items = rows; active = rows.length && rows[0].rank <= 2 ? 0 : -1; paint();
     }, 110);
   });
   input.addEventListener('keydown', (e) => {
@@ -71,6 +75,7 @@ function attachSearch(input, list, onChoose) {
     if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(items.length - 1, active + 1); paint(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); paint(); }
     else if (e.key === 'Enter' && items[active]) { e.preventDefault(); choose(items[active]); }
+    else if (e.key === 'Enter' && items.length) { e.preventDefault(); active = 0; paint(); }
     else if (e.key === 'Escape') close();
   });
   list.addEventListener('mousedown', (e) => { const li = e.target.closest('[data-i]'); if (li) { e.preventDefault(); choose(items[+li.dataset.i]); } });
@@ -80,18 +85,18 @@ function attachSearch(input, list, onChoose) {
 
 /* ---------------- dashboard ---------------- */
 async function openJob(code, { push = true } = {}) {
-  state.code = code; state.selected = null;
+  state.code = code; state.selected = null; state.showAll = false;
   if (push) history.pushState(null, '', `#/job/${code}${state.goal ? `/goal/${state.goal}` : ''}`);
   $('#hero').hidden = true; $('#how').hidden = true; $('#dash').hidden = false;
   window.scrollTo({ top: 0, behavior: 'smooth' });
-  $('#me-title').textContent = 'Loading…';
+  $('#me-title').textContent = 'Loading your job…';
   const [neigh] = await query('neighborhood', { code });
   $('#me-title').textContent = neigh.centerTitle;
   $('#me-zone').textContent = ZONES[neigh.centerZone]?.long ?? '';
   net ??= createNetwork($('#net'), { onPick: pickMove, onExplore: (c) => openJob(c), tip });
   net.update(neigh);
   await Promise.all([renderProfile(), renderMoves(), renderKeystones()]);
-  if (state.goal && state.goal !== code) renderRoutes(); else { state.goal = null; $('#ladder').innerHTML = '<p class="empty">Set a goal above, or press “Set as goal” on any move below.</p>'; }
+  if (state.goal && state.goal !== code) renderRoutes(); else { state.goal = null; $('#ladder').innerHTML = '<p class="empty">Type a goal above, or press “Set as goal” on any move.</p>'; }
 }
 
 async function renderProfile() {
@@ -112,7 +117,10 @@ function paintMoves() {
   const list = state.moves.filter((m) => f === 'all' || (f === 'up' ? m.climb > 0 : m.climb === 0));
   const up = state.moves.filter((m) => m.climb > 0).length;
   $('#moves-sub').textContent = `· ${state.moves.length} realistic moves, ${up} step${up === 1 ? '' : 's'} up`;
-  $('#moves').innerHTML = list.map((m, i) => {
+  const shown = state.showAll ? list : list.slice(0, SHOW);
+  $('#moves-more').innerHTML = list.length > shown.length
+    ? `<button class="btn small ghost" id="btn-more">Show all ${list.length} moves</button>` : '';
+  $('#moves').innerHTML = shown.map((m, i) => {
     const k = kind(m.climb);
     const badge = k === 'up' ? `↑ ${ZONES[m.zone]?.short}` : k === 'down' ? 'Less prep' : 'Same level';
     const r = readiness(m.gap);
@@ -141,15 +149,29 @@ async function renderRoutes() {
     wrap.innerHTML = '<p class="empty">No route within six realistic moves. That usually means a different field entirely; try a goal closer to your skills, or a stepping-stone job first.</p>';
     net.route([]); return;
   }
-  wrap.innerHTML = `<div class="routes">${rows.map((r, i) => `
+  wrap.innerHTML = `<div class="routes">${rows.map((r, i) => {
+    const start = r.rungs[0]; const goal = r.rungs[r.rungs.length - 1];
+    const climb = goal.zone - start.zone;
+    const skills = new Set(r.moves.flatMap((m) => m.learn || [])).size;
+    const prep = climb > 0 ? `+${climb} prep level${climb === 1 ? '' : 's'}` : climb < 0 ? 'less prep' : 'same prep level';
+    return `
     <div class="route${i === 0 ? ' best' : ''}">
-      <div class="route-head"><b>${i === 0 ? 'Best route' : `Route ${i + 1}`}</b><span>${r.rungs.length - 1} move${r.rungs.length === 2 ? '' : 's'} · gap ${r.total}</span></div>
-      <ol class="ladder">${r.rungs.map((n, j) => `
-        <li class="rung${j === 0 ? ' start' : ''}${j === r.rungs.length - 1 ? ' goal' : ''}" style="animation-delay:${j * 90}ms">
+      <div class="route-head"><b>${i === 0 ? 'Recommended route' : `Route ${i + 1}`}</b><span>${r.rungs.length - 1} move${r.rungs.length === 2 ? '' : 's'} · ${prep}${skills ? ` · ${skills} skill${skills === 1 ? '' : 's'} to build` : ''}</span></div>
+      <ol class="ladder">${r.rungs.map((n, j) => {
+        const prev = r.rungs[j - 1];
+        const climbs = j > 0 && n.zone > prev.zone;
+        const isGoal = j === r.rungs.length - 1;
+        const needs = j > 0 && (climbs || (isGoal && n.zone >= 3)) ? `<p class="needs">Usually needs ${ZONES[n.zone]?.edu}</p>` : '';
+        const learn = j > 0 ? (r.moves[j - 1].learn || []).map((s) => `<span class="tag">${esc(s)}</span>`).join('') || `<span class="tag ok">${climbs ? 'Skills match' : 'Ready'}</span>` : '';
+        return `
+        <li class="rung${j === 0 ? ' start' : ''}${isGoal ? ' goal' : ''}" style="animation-delay:${j * 90}ms">
           <b>${esc(n.title)}</b><span class="z">${j === 0 ? `You are here · ${ZONES[n.zone]?.short}` : `${ZONES[n.zone]?.short} · ${r.moves[j - 1].via === 'RELATED' ? 'O*NET related job' : 'skill match'}`}</span>
-          ${j > 0 ? `<div class="learn">${(r.moves[j - 1].learn || []).map((s) => `<span class="tag">${esc(s)}</span>`).join('') || '<span class="tag ok">Ready</span>'}</div>` : ''}
-        </li>`).join('')}</ol>
-    </div>`).join('')}</div>`;
+          ${needs}${j > 0 ? `<div class="learn">${learn}</div>` : ''}
+        </li>`;
+      }).join('')}</ol>
+    </div>`;
+  }).join('')}</div>
+  <p class="fine caveat">Prep levels come from O*NET. Many jobs, especially in healthcare and the trades, also need a license or certification that Rungs can't see. Check your state's requirements before you commit to a route.</p>`;
   net.route(rows[0].rungs.map((n) => n.code));
 }
 
@@ -157,9 +179,8 @@ function pickMove(code) {
   state.selected = code;
   net.select(code);
   document.querySelectorAll('.move').forEach((el) => el.classList.toggle('sel', el.dataset.code === code));
-  const el = document.querySelector(`.move[data-code="${CSS.escape(code)}"]`);
-  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  else { state.filter = 'all'; setTab('all'); paintMoves(); }
+  if (!document.querySelector(`.move[data-code="${CSS.escape(code)}"]`)) { state.showAll = true; setTab('all'); paintMoves(); }
+  document.querySelector(`.move[data-code="${CSS.escape(code)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 function setGoal(code) {
@@ -234,7 +255,7 @@ function heroArt() {
 
 /* ---------------- events ---------------- */
 function setTab(f) {
-  state.filter = f;
+  state.filter = f; state.showAll = false;
   document.querySelectorAll('#move-tabs button').forEach((b) => b.setAttribute('aria-selected', b.dataset.f === f));
 }
 
@@ -252,6 +273,7 @@ function bind() {
     else if (act === 'explore') openJob(card.dataset.code);
     else { state.selected = card.dataset.code; net.select(card.dataset.code); document.querySelectorAll('.move').forEach((el) => el.classList.toggle('sel', el === card)); }
   });
+  $('#moves-more').addEventListener('click', (e) => { if (e.target.closest('#btn-more')) { state.showAll = true; paintMoves(); } });
   $('#keystones').addEventListener('click', (e) => { const b = e.target.closest('[data-have]'); if (b) toggleHave(b.dataset.have, true); });
 
   $('#btn-have').addEventListener('click', async () => {
@@ -266,7 +288,7 @@ function bind() {
 
   $('#btn-hood').addEventListener('click', () => { const h = $('#hood'); h.hidden = !h.hidden; $('#btn-hood').setAttribute('aria-expanded', !h.hidden); if (!h.hidden) renderHood(); });
   $('#hood-close').addEventListener('click', () => { $('#hood').hidden = true; $('#btn-hood').setAttribute('aria-expanded', 'false'); });
-  addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#hood').hidden = true; });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#hood').hidden) { $('#hood').hidden = true; $('#btn-hood').setAttribute('aria-expanded', 'false'); $('#btn-hood').focus(); } });
 
   $('#btn-theme').addEventListener('click', () => {
     const cur = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
